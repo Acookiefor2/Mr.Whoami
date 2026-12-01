@@ -553,7 +553,7 @@
       "netlist": "",
       "plot": "",
       "specctra_dsn": "",
-      "step": "",
+      "step": "../../CAD/Mr.Whoami.step",
       "vrml": ""
     },
     "page_layout_descr_file": ""
