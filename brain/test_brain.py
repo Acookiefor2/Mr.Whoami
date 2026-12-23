@@ -40,15 +40,22 @@ def test_coin_flip_gives_both():
 
 
 def test_question_goes_to_whoever_won():
-    assert game_with("SCRIPT").handle("Q:hello") == "A:Hello."
-    assert game_with("AI").handle("Q:hello") == "A:Beep"
+    assert game_with("SCRIPT").handle("Q:1:hello") == "A:1:Hello."
+    assert game_with("AI").handle("Q:2:hello") == "A:2:Beep"
+
+
+def test_question_can_have_colons():
+    asked = []
+    game = game_with("AI", lambda question, timeout: asked.append(question) or "ok: yes")
+    assert game.handle("Q:12:pick one: a or b") == "A:12:Ok: yes"
+    assert asked == ["pick one: a or b"]
 
 
 @pytest.mark.parametrize("secret", ["SCRIPT", "AI"])
 def test_answers_take_the_fixed_time(secret):
     game = game_with(secret, answer_seconds=0.3)
     started = time.monotonic()
-    game.handle("Q:hello")
+    game.handle("Q:1:hello")
     assert 0.28 <= time.monotonic() - started < 0.45
 
 
@@ -66,16 +73,17 @@ def test_guess(secret, guess, result):
 
 def test_broken_ai_looks_normal_to_the_player():
     game = game_with("AI", broken_ai)
-    assert game.handle("Q:hello") == "A:" + FALLBACK
+    assert game.handle("Q:1:hello") == "A:1:" + FALLBACK
     assert game.problems
 
 
 def test_bad_lines():
     game = Game(fake_ai, 0)
-    assert game.handle("Q:hello") == "ERR:NO ROUND"
+    assert game.handle("Q:1:hello") == "ERR:NO ROUND"
     assert game.handle("SCRIPT pressed") is None
     game.handle("START")
-    assert game.handle("Q:") == "ERR:EMPTY QUESTION"
+    assert game.handle("Q:1:") == "ERR:EMPTY QUESTION"
+    assert game.handle("Q:hello") == "ERR:NO QUESTION NUMBER"
     assert game.handle("GUESS:CAT") == "ERR:BAD GUESS"
 
 

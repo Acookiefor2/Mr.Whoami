@@ -2,10 +2,12 @@
 
 handle() takes one line from the ESP32 and returns the line to send back:
 
-    START             -> (nothing)
-    Q:are you human?  -> A:I am a program.
-    GUESS:AI          -> RESULT:WRONG:SCRIPT
-    anything wrong    -> ERR:<reason>
+    START              -> (nothing)
+    Q:3:are you human? -> A:3:I am a program.
+    GUESS:AI           -> RESULT:WRONG:SCRIPT
+    anything wrong     -> ERR:<reason>
+
+The 3 is the question number. We send it back so the ESP32 can ignore late answers.
 """
 
 import random
@@ -43,7 +45,8 @@ class Game:
         if line == "START":
             return self.start()
         if line.startswith("Q:"):
-            return self.question(line[2:].strip())
+            number, _, text = line[2:].partition(":")
+            return self.question(number, text.strip())
         if line.startswith("GUESS:"):
             return self.guess(line[6:].strip())
         return None  # not for us, e.g. the ESP32's boot messages
@@ -53,9 +56,11 @@ class Game:
         self.problems = []
         return None
 
-    def question(self, text):
+    def question(self, number, text):
         if self.secret is None:
             return "ERR:NO ROUND"
+        if not number.isdigit():
+            return "ERR:NO QUESTION NUMBER"
         if not text:
             return "ERR:EMPTY QUESTION"
 
@@ -70,7 +75,7 @@ class Game:
         left = self.answer_seconds - (time.monotonic() - started)
         if left > 0:
             time.sleep(left)
-        return "A:" + tidy(answer)
+        return f"A:{number}:{tidy(answer)}"
 
     def ai_answer(self, text):
         try:

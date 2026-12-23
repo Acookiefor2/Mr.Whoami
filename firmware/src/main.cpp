@@ -3,8 +3,9 @@
 //
 // this is just the body: screen, buttons, lights, sound, keyboard.
 // the thinking happens in brain/brain.py on the laptop, we only pass lines around:
-//   we send:  START     Q:are you human?     GUESS:AI
-//   we get:   A:I am a program.     RESULT:WRONG:SCRIPT     ERR:something
+//   we send:  START     Q:3:are you human?     GUESS:AI
+//   we get:   A:3:I am a program.     RESULT:WRONG:SCRIPT     ERR:something
+// the 3 is just the question number, so we can tell if an answer is old
 
 #include <Arduino.h>
 #define LGFX_USE_V1
@@ -83,6 +84,8 @@ int state = IDLE;
 String typed = "";     // question being typed
 String fromLaptop = ""; // line coming in, one letter at a time
 unsigned long waitStart = 0;
+int questionNumber = 0;  // never goes back to 0, not even in a new round
+bool guessed = false;    // are we waiting for a RESULT or for an answer
 
 // for the buttons, so holding one down only counts once
 bool lastScript = HIGH;
@@ -176,7 +179,9 @@ void startRound() {
 void sendQuestion() {
   typed.trim();
   if (typed == "") return;
-  Serial.println("Q:" + typed);
+  questionNumber++;
+  Serial.println("Q:" + String(questionNumber) + ":" + typed);
+  guessed = false;
   tft.fillRect(0, 0, 480, 210, TFT_BLACK);
   printWrapped("you: " + typed, 20, TFT_DARKGREY);
   typed = "";
@@ -190,6 +195,7 @@ void sendQuestion() {
 void sendGuess(const char* guess) {
   Serial.print("GUESS:");
   Serial.println(guess);
+  guessed = true;
   beep(700, 60);
   // only leave the one you picked on
   digitalWrite(LED_SCRIPT, strcmp(guess, "SCRIPT") == 0);
@@ -248,13 +254,17 @@ void gotLine(String line) {
   if (state != WAITING) return;  // didn't ask for anything, probably an old answer
 
   if (line.startsWith("A:")) {
-    printWrapped(line.substring(2), 100, TFT_GREEN);
+    // A:3:I am a program.
+    String start = "A:" + String(questionNumber) + ":";
+    if (guessed || !line.startsWith(start)) return;  // late answer to some older question
+    printWrapped(line.substring(start.length()), 100, TFT_GREEN);
     bottomText("ENTER = ask    SCRIPT / AI = guess");
     buttonLights(true);
     beep(500, 50);
     state = ASKING;
   } else if (line.startsWith("RESULT:")) {
     // RESULT:WRONG:SCRIPT
+    if (!guessed) return;
     bool right = line.startsWith("RESULT:RIGHT");
     String secret = line.substring(line.lastIndexOf(':') + 1);
     reveal(right, secret);

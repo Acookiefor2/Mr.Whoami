@@ -6,6 +6,7 @@ class TerminalLink:
 
     def __init__(self):
         self.playing = False
+        self.number = 0  # question number
         print("\nMr. Whoami?  (Ctrl+C to quit)")
 
     def read(self):
@@ -19,11 +20,12 @@ class TerminalLink:
             text = input("you    > ").strip()
         if text.upper() in ("SCRIPT", "AI"):
             return "GUESS:" + text.upper()
-        return "Q:" + text
+        self.number += 1
+        return f"Q:{self.number}:{text}"
 
     def send(self, line):
         if line.startswith("A:"):
-            print("whoami >", line[2:])
+            print("whoami >", line.split(":", 2)[2])
         elif line.startswith("RESULT:"):
             _, verdict, secret = line.split(":")
             print(f"\n{verdict}! It was {'an AI' if secret == 'AI' else 'a SCRIPT'}.")
