@@ -1,11 +1,7 @@
-// Mr. Whoami? firmware
-// Board: ESP32-S3-DevKitC-1 N16R8
-//
-// this is just the body: screen, buttons, lights, sound, keyboard.
-// the thinking happens in brain/brain.py on the laptop, we only pass lines around:
-//   we send:  START     Q:3:are you human?     GUESS:AI
-//   we get:   A:3:I am a program.     RESULT:WRONG:SCRIPT     ERR:something
-// the 3 is just the question number, so we can tell if an answer is old
+// Mr. Whoami? firmware (ESP32-S3-DevKitC-1 N16R8)
+// laptop runs brain.py; serial protocol:
+//   out: START | Q:<n>:<text> | GUESS:<SCRIPT|AI>
+//   in:  A:<n>:<text> | RESULT:<RIGHT|WRONG>:<SCRIPT|AI> | ERR:<msg>
 
 #include <Arduino.h>
 #define LGFX_USE_V1
@@ -14,12 +10,11 @@
 #include <ESP_I2S.h>
 #include <EspUsbHost.h>
 
-// pins, all from the schematic
 const int BTN_SCRIPT = 15;
 const int BTN_AI     = 16;
 const int BTN_START  = 17;
 
-const int LED_SCRIPT = 18;  // these two go through the transistors, HIGH = on
+const int LED_SCRIPT = 18; // via transistor, HIGH = on
 const int LED_AI     = 8;
 const int LED_RING   = 4;
 
@@ -34,8 +29,6 @@ const int LCD_SCK  = 12;
 const int LCD_MISO = 13;
 const int LCD_RST  = 14;
 
-// ---------- screen ----------
-// lovyangfx wants a whole class just to know the pins
 class Screen : public lgfx::LGFX_Device {
   lgfx::Panel_ST7796 panel;
   lgfx::Bus_SPI bus;
@@ -44,7 +37,7 @@ public:
   Screen() {
     auto b = bus.config();
     b.spi_host = SPI2_HOST;
-    b.freq_write = 27000000;  // could go faster but dupont wires
+    b.freq_write = 27000000; // dupont wires don't like much faster
     b.pin_sclk = LCD_SCK;
     b.pin_mosi = LCD_MOSI;
     b.pin_miso = LCD_MISO;
@@ -58,8 +51,8 @@ public:
     p.panel_width = 320;
     p.panel_height = 480;
     p.readable = false;
-    p.invert = false;     // looks like a photo negative? make this true
-    p.rgb_order = false;  // red and blue swapped? make this true
+    p.invert = false;    // flip if colors look inverted
+    p.rgb_order = false; // flip if R/B swapped
     panel.config(p);
     setPanel(&panel);
   }
@@ -71,42 +64,36 @@ I2SClass amp;
 bool ampOk = false;
 EspUsbHost usb;
 
-// the keyboard library calls us from its own task, so keys go in a queue
-// and loop() picks them up. touching the string from both sides = random crashes
+// usb host callback runs on its own task so buffer keys through a queue
 QueueHandle_t keys;
 
-// what we are doing right now
-const int IDLE = 0;     // waiting for START
-const int ASKING = 1;   // typing a question or picking a button
-const int WAITING = 2;  // sent something, laptop is thinking
+const int IDLE = 0;
+const int ASKING = 1;
+const int WAITING = 2;
 int state = IDLE;
 
-String typed = "";     // question being typed
-String fromLaptop = ""; // line coming in, one letter at a time
+String typed = "";
+String fromLaptop = "";
 unsigned long waitStart = 0;
-int questionNumber = 0;  // never goes back to 0, not even in a new round
-bool guessed = false;    // are we waiting for a RESULT or for an answer
+int questionNumber = 0; // monotonic across rounds so stale replies get dropped
+bool guessed = false;
 
-// for the buttons, so holding one down only counts once
 bool lastScript = HIGH;
 bool lastAi     = HIGH;
 bool lastStart  = HIGH;
 
-// ---------- sound ----------
 void beep(int freq, int ms) {
   if (!ampOk) return;
-  int total = 16 * ms;  // 16000 samples a second
+  int total = 16 * ms; // 16kHz
   for (int i = 0; i < total; i++) {
-    int16_t s = sin(2 * PI * freq * i / 16000.0) * 6000;  // 6000 = volume, max is 32767
+    int16_t s = sin(2 * PI * freq * i / 16000.0) * 6000;
     int16_t both[2] = {s, s};
     amp.write((uint8_t*)both, 4);
   }
-  // bit of silence or it clicks
-  int16_t nothing[2] = {0, 0};
-  for (int i = 0; i < 300; i++) amp.write((uint8_t*)nothing, 4);
+  int16_t zero[2] = {0, 0}; // pad silence to avoid click
+  for (int i = 0; i < 300; i++) amp.write((uint8_t*)zero, 4);
 }
 
-// ---------- lights ----------
 void ringColor(int r, int g, int b) {
   for (int i = 0; i < 12; i++) ring.setPixelColor(i, ring.Color(r, g, b));
   ring.show();
@@ -117,8 +104,6 @@ void buttonLights(bool on) {
   digitalWrite(LED_AI, on);
 }
 
-// ---------- drawing ----------
-// prints text without cutting words in half. 40 letters fit on a line
 void printWrapped(String text, int y, int color) {
   tft.setTextSize(2);
   tft.setTextColor(color);
@@ -126,7 +111,7 @@ void printWrapped(String text, int y, int color) {
     int cut = text.length();
     if (cut > 38) {
       cut = text.lastIndexOf(' ', 38);
-      if (cut <= 0) cut = 38;  // one giant word, just chop it
+      if (cut <= 0) cut = 38;
     }
     tft.setCursor(10, y);
     tft.print(text.substring(0, cut));
@@ -197,7 +182,6 @@ void sendGuess(const char* guess) {
   Serial.println(guess);
   guessed = true;
   beep(700, 60);
-  // only leave the one you picked on
   digitalWrite(LED_SCRIPT, strcmp(guess, "SCRIPT") == 0);
   digitalWrite(LED_AI, strcmp(guess, "AI") == 0);
   bottomText("you said " + String(guess) + "...");
@@ -205,7 +189,6 @@ void sendGuess(const char* guess) {
   waitStart = millis();
 }
 
-// the fun part. blocks everything for a few seconds but nothing else is going on anyway
 void reveal(bool right, String secret) {
   tft.fillScreen(TFT_BLACK);
   tft.setTextColor(TFT_WHITE);
@@ -213,7 +196,6 @@ void reveal(bool right, String secret) {
   tft.setCursor(120, 130);
   tft.print("it was...");
 
-  // spin the ring, getting slower
   for (int i = 0; i < 30; i++) {
     ring.clear();
     ring.setPixelColor(i % 12, ring.Color(60, 60, 60));
@@ -222,7 +204,6 @@ void reveal(bool right, String secret) {
     delay(20 + i * 4);
   }
 
-  // light up what it really was
   digitalWrite(LED_SCRIPT, secret == "SCRIPT");
   digitalWrite(LED_AI, secret == "AI");
 
@@ -248,28 +229,24 @@ void reveal(bool right, String secret) {
   idleScreen();
 }
 
-// ---------- messages from the laptop ----------
 void gotLine(String line) {
   line.trim();
-  if (state != WAITING) return;  // didn't ask for anything, probably an old answer
+  if (state != WAITING) return;
 
   if (line.startsWith("A:")) {
-    // A:3:I am a program.
-    String start = "A:" + String(questionNumber) + ":";
-    if (guessed || !line.startsWith(start)) return;  // late answer to some older question
-    printWrapped(line.substring(start.length()), 100, TFT_GREEN);
+    String prefix = "A:" + String(questionNumber) + ":";
+    if (guessed || !line.startsWith(prefix)) return; // stale reply
+    printWrapped(line.substring(prefix.length()), 100, TFT_GREEN);
     bottomText("ENTER = ask    SCRIPT / AI = guess");
     buttonLights(true);
     beep(500, 50);
     state = ASKING;
   } else if (line.startsWith("RESULT:")) {
-    // RESULT:WRONG:SCRIPT
     if (!guessed) return;
     bool right = line.startsWith("RESULT:RIGHT");
     String secret = line.substring(line.lastIndexOf(':') + 1);
     reveal(right, secret);
   } else if (line.startsWith("ERR:")) {
-    // mostly happens if the brain got restarted in the middle of a round
     bottomText(line);
     beep(200, 200);
     delay(2000);
@@ -277,12 +254,11 @@ void gotLine(String line) {
   }
 }
 
-// ---------- keyboard ----------
 void onKey(const EspUsbHostKeyboardEvent& e) {
   if (!e.pressed) return;
   char c = 0;
-  if (e.keycode == 0x28 || e.keycode == 0x58) c = '\n';  // enter + numpad enter
-  else if (e.keycode == 0x2A) c = '\b';                  // backspace
+  if (e.keycode == 0x28 || e.keycode == 0x58) c = '\n';
+  else if (e.keycode == 0x2A) c = '\b';
   else if (e.ascii >= 32 && e.ascii < 127) c = e.ascii;
   if (c) xQueueSend(keys, &c, 0);
 }
@@ -291,14 +267,14 @@ void handleKeys() {
   char c;
   bool changed = false;
   while (xQueueReceive(keys, &c, 0)) {
-    if (state != ASKING) continue;  // throw away anything typed at the wrong time
+    if (state != ASKING) continue;
     if (c == '\n') {
       sendQuestion();
       changed = false;
     } else if (c == '\b') {
       if (typed.length() > 0) typed.remove(typed.length() - 1);
       changed = true;
-    } else if (typed.length() < 80) {  // more than this doesn't fit on the screen
+    } else if (typed.length() < 80) {
       typed += c;
       changed = true;
     }
@@ -306,7 +282,6 @@ void handleKeys() {
   if (changed) drawTyped();
 }
 
-// true only at the moment the button goes down
 bool pressed(int pin, bool& last) {
   bool now = digitalRead(pin);
   bool hit = (last == HIGH && now == LOW);
@@ -327,7 +302,7 @@ void setup() {
   ring.begin();
 
   tft.init();
-  tft.setRotation(1);  // landscape. upside down in the box? use 3
+  tft.setRotation(1); // use 3 if mounted upside down
 
   amp.setPins(AMP_BCLK, AMP_LRC, AMP_DIN);
   ampOk = amp.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
@@ -364,7 +339,6 @@ void loop() {
     }
   }
 
-  // answers take 4 seconds, so 10 means nobody is home
   if (state == WAITING && millis() - waitStart > 10000) {
     bottomText("no reply. is brain.py running?");
     beep(200, 200);
@@ -372,5 +346,5 @@ void loop() {
     idleScreen();
   }
 
-  delay(20);  // debounce, good enough
+  delay(20);
 }

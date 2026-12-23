@@ -1,11 +1,8 @@
-"""AI bot: a local model (through Ollama) pretending to be the script bot."""
-
 import ollama
 
 MODEL = "llama3.2:3b"
-
-# Written out on purpose. If OLLAMA_HOST is set to 0.0.0.0 (fine for the server),
-# the Python library tries to connect to 0.0.0.0 too, and that fails on Windows.
+# hardcoded on purpose: if OLLAMA_HOST=0.0.0.0 for the server,
+# the python client tries connecting to 0.0.0.0 too and breaks on Windows
 HOST = "http://127.0.0.1:11434"
 
 PROMPT = """You are role-playing a simple keyword-matching chatbot program from the 1990s. Behave as that small script would, not as an AI.
@@ -17,21 +14,19 @@ PROMPT = """You are role-playing a simple keyword-matching chatbot program from 
 
 
 def ask_model(question, timeout):
-    # Only this one question is sent, not the earlier ones: the script has no memory either.
-    # temperature 0 = same question, same answer. Changing answers was the big
-    # giveaway in the script-or-ai experiments.
-    reply = ollama.Client(host=HOST, timeout=timeout).chat(
+    # stateless on purpose since the script bot has no memory either
+    # temp 0 keeps repeat questions deterministic (inconsistency gave it away in tests)
+    resp = ollama.Client(host=HOST, timeout=timeout).chat(
         model=MODEL,
         messages=[
             {"role": "system", "content": PROMPT},
             {"role": "user", "content": question},
         ],
         options={"temperature": 0, "num_predict": 40, "num_ctx": 2048},
-        keep_alive="2h",  # stay loaded between rounds, loading is slow
+        keep_alive="2h",
     )
-    return reply.message.content
+    return resp.message.content
 
 
 def warm_up():
-    """Load the model before the first round. Raises an error if Ollama isn't working."""
     ask_model("hello", timeout=120)
