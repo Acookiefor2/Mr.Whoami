@@ -56,5 +56,13 @@ STEP files: [`CAD/Mr.Whoami-enclosure.step`](CAD/Mr.Whoami-enclosure.step) and [
 - click the check mark to start
 - plug in devkit into the port and upload
 
+## brain
+the python program on the laptop, it picks script or ai and answers the questions
+- install [ollama](https://ollama.com) and run `ollama pull llama3.2:3b`
+- `cd brain`
+- `pip install -r requirements.txt`
+- `python brain.py` to play in the terminal without the box
+- `python brain.py --port COM5` to use the box (change COM5 to your port)
+
  ## status
  rewrting firmware and python brain is in progress still
